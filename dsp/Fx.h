@@ -13,6 +13,7 @@
 #include "Params.h"
 #include <algorithm>
 #include <vector>
+#include "../common/swtd_delay.h"
 
 namespace ar5
 {
@@ -71,14 +72,14 @@ public:
             float x = 0.5f * (L[i] + R[i]), y = x;                       /* (the voice is mono up to here) */
             /* ---- FX 1 */
             if (now1 == F1_BBD) {
-                dSm += (dTgt - dSm) * dk;
+                const float dGain = swtd_dl_move(&dSm, &dDip, dTgt, dk, 1.0f, sr);   /* (a jump dips and is there: no chirp, no bent echo) */
                 const size_t m = dl.size() - 1;
                 const float p = (float)(dw & m) - dSm, pf = std::floor(p), f = p - pf;
                 const long q = (long)pf;
                 auto at = [&](long k) { return dl[(size_t)(k + (long)dl.size() * 2) & m]; };
                 const float c0 = at(q), c1 = 0.5f * (at(q + 1) - at(q - 1)), c2 = at(q - 1) - 2.5f * at(q) + 2.0f * at(q + 1) - 0.5f * at(q + 2),
                             c3 = 0.5f * (at(q + 2) - at(q - 1)) + 1.5f * (at(q) - at(q + 1));
-                float w = ((c3 * f + c2) * f + c1) * f + c0;
+                float w = (((c3 * f + c2) * f + c1) * f + c0) * dGain;
                 for (float &z : bl) { z = flushDn(z + (w - z) * bk); w = z; }
                 bh = flushDn(bh + (w - bh) * hk);
                 w -= bh;
@@ -171,6 +172,6 @@ private:
     int now1 = -1, now2 = -1;
     std::vector<float> dl, ch[2];
     size_t dw = 0, cw = 0;
-    float dSm = 0, bl[3] = {}, bh = 0, up = 0, Fp = 0, t1 = 0, t2 = 0, rp = 0, ph = 0, cl[2] = {}, pz[2][6] = {}, pfb[2] = {};
+    float dSm = 0, dDip = 1, bl[3] = {}, bh = 0, up = 0, Fp = 0, t1 = 0, t2 = 0, rp = 0, ph = 0, cl[2] = {}, pz[2][6] = {}, pfb[2] = {};
 };
 } // namespace ar5
