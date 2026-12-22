@@ -17,9 +17,13 @@
   im SEQ markieren (Strg), Enden ziehen, MARK, LEGATO; Staubkoerner und zwei Staubhaerchen.
 - Eigene Tastenkuerzel im Plugin absichtlich keine: das Fenster soll der DAW die Leertaste nicht wegnehmen.
 
+## Endpruefung (22.12.2026)
+- Behoben: LED am Slider, Glow im SOUND-Slider, Kontrast (Velocity-Zahlen, Pad-Namen), Abstaende, Staub auf Aufkleber und Mulden,
+  RESTART bei laufender DAW, LATCH aus laesst den Slider fallen, Rechtsklick auf CLOCK, "FX ON".
+- Bewusst so gelassen: Abnutzung der Regler dezent; die Laenge einer Aufnahme meldet der Audio-Thread dem Host.
+
 ## Offen
-- Urteil zu Klang und Look (PR mit hold + test: nur Windows-Build).
-- Fuer den Release: Label test und hold weg (Mac + Linux bauen dann), Homepage-Karte + Manual, Icon RSCH.
+- Release 1.0 freigegeben: Homepage-Karte und Manual liegen im Homepage-Branch ar5ch-card, mergen, wenn alle Dateien da sind.
 
 ## Werkzeuge
 - Bilder: AR5CH_VIEW=0|1|2 [AR5CH_PLAY=1] Ar5chShot out.png 1.5 3

@@ -300,6 +300,15 @@ int main(int argc, char **argv)
         CHECK(roll(0.3f) > 0.05f && e.seqRunning(), "the host starts again, the sequence does not");
         e.button(Engine::B_PLAY); roll(0.1f); e.host(false, q, 120); play(e, 0.1f); roll(0.3f);
         CHECK(!e.seqRunning(), "PLAY off, and it comes back with the host");
+        {                                                                /* (RESTART while the host runs: step 1, now) */
+            Program h = open(); for (int i = 0; i < 16; i++) h.step[i] = (int8_t)(40 + i);
+            h.p[P_DIV] = TD_16; h.p[P_SEQLEN] = 16; h.p[P_GATELEN] = 900;
+            fresh(e, h); e.button(Engine::B_PLAY); q = 5.3; roll(0.06f);
+            const int was = e.stepShown(); e.button(Engine::B_RESTART); roll(0.02f);
+            CHECK(was == 5 && e.stepShown() == 0, "RESTART under the host: step %d, then %d", was, e.stepShown());
+            e.host(false, q, 120); play(e, 0.1f); q = 4.55; roll(0.02f);
+            CHECK(e.stepShown() == 2, "the next start is in the host's bar again: %d", e.stepShown());
+        }
         for (int arp = 0; arp < 2; arp++) {                              /* (HOLD: a chord in the arpeggio, a held note) */
             Program h = open(); h.p[P_HOLD] = 1; h.p[P_ARP] = (int16_t)arp; h.p[P_AR] = 0;
             fresh(e, h); roll(0.05f); e.noteOn(1, 48, 0.8f); roll(0.2f); e.noteOff(1, 48);

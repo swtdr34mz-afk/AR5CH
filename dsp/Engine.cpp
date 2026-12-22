@@ -270,7 +270,8 @@ struct Engine::Impl {
     bool wasActive = false;
     int playing = -1;                                                    /* (the note the clock holds) */
     double freePos = 0.0, hostPpq = 0.0, hostBpm = 120.0, beatPos = 0.0;
-    long lastStep = NOSTEP;
+    long lastStep = NOSTEP, top = 0;                                     /* (top: the host's step RESTART made the first) */
+    bool toTop = false;
     bool over = false, full = false;                                     /* (the note reaches into the next; GATE LENGTH at its end) */
     int stepIdx = -1, clkN = 0;
     bool hostPlaying = false;
@@ -554,7 +555,8 @@ void Engine::host(bool playing, double ppq, double bpm)
         }
     } else if (!D.hostPlaying && playing) {
         if (D.wait && !D.rec) { D.run = true; D.transpose = 0; }
-        D.wait = false;
+        D.wait = D.toTop = false;
+        D.top = 0;
         D.lastStep = NOSTEP;                                             /* (running already: from here on in the host's bar) */
     }
     d->hostPlaying = playing;
@@ -584,7 +586,7 @@ void Engine::button(int b)
             D.recPos = D.recN = 0;
         }
         break;
-    case B_RESTART: D.freePos = 0.0; D.lastStep = NOSTEP; D.stepIdx = -1; D.arpI = -1; D.arpDir = 1; break;
+    case B_RESTART: D.toTop = true; D.freePos = 0.0; D.lastStep = NOSTEP; D.stepIdx = -1; D.arpI = -1; D.arpDir = 1; break;
     case B_REST: if (D.rec) recordStep(D, *this, ST_REST, 0.75f); break;
     case B_TIE: if (D.rec) recordStep(D, *this, ST_TIE, 0.75f); break;
     case B_SLEW:
@@ -662,10 +664,11 @@ void Engine::render(float *L, float *R, int n)
                 st = 2 * (long)pr + (f >= SW ? 1 : 0);
                 frac = f >= SW ? (f - SW) / (1.0 - SW) : f / SW;
             }
+            if (D.toTop) { D.top = hostClock ? st : 0; D.toTop = false; }
             if (st != D.lastStep) {
                 D.lastStep = st;
                 if (seq) {
-                    D.stepIdx = hostClock ? (int)(((st % seqLen) + seqLen) % seqLen) : (D.stepIdx + 1) % seqLen;
+                    D.stepIdx = hostClock ? (int)((((st - D.top) % seqLen) + seqLen) % seqLen) : (D.stepIdx + 1) % seqLen;
                     const int i = D.stepIdx, v = P.step[i];
                     if (v == ST_REST) { if (D.playing >= 0) lineOff(D); D.playing = -1; }
                     else {
