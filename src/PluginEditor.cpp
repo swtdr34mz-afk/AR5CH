@@ -2,6 +2,7 @@
  * Copyright (C) 2026 swtdr34mz (AR5CH) */
 #include "PluginEditor.h"
 #include "SwtdGesture.h"
+#include "../common/SwtdGrip.h"
 #include "SwtdMidiLearn.h"
 #include "SwtdPresets.h"
 #include "PanelDialog.h"
@@ -146,7 +147,10 @@ public:
         startY = e.position.y;
         held = param();
         heldP = p();
-        if (held == nullptr) return;
+        if (held == nullptr) {                                               /* (an endless one: one gesture from the press to the release) */
+            if (menuP >= 0) grip.take(panel.proc.param(panel.shift ? P_DIV : menuP));
+            return;
+        }
         startT = held->getValue();
         swtd::gestureBegin(held);
         if (heldP >= 0) panel.touch(heldP);
@@ -166,6 +170,7 @@ public:
     void mouseUp(const juce::MouseEvent &) override
     {
         if (!right && held != nullptr) swtd::gestureEnd(held);
+        grip.letGo();
         held = nullptr;
         right = false;
     }
@@ -174,7 +179,11 @@ public:
         const int n = swtd::wheelSteps(this, w);
         if (!n) return;
         auto *r = param();
-        if (r == nullptr) { step(n); return; }
+        if (r == nullptr) {
+            if (menuP >= 0) swtd::gestureTouch(this, panel.proc.param(panel.shift ? P_DIV : menuP));
+            step(n);
+            return;
+        }
         const int steps = r->getNumSteps();
         const float unit = steps > 200 ? (e.mods.isShiftDown() ? 0.002f : 0.01f) : 1.0f / (float)juce::jmax(1, steps - 1);
         send(r, r->getValue() + (float)n * unit);
@@ -214,6 +223,7 @@ private:
     }
     Panel &panel;
     juce::RangedAudioParameter *q, *held = nullptr;
+    swtd::Grip grip;
     const int idx;
     int heldP = -1;
     const float d;
