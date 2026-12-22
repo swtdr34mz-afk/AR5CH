@@ -23,7 +23,8 @@
 - Bewusst so gelassen: Abnutzung der Regler dezent; die Laenge einer Aufnahme meldet der Audio-Thread dem Host.
 
 ## Offen
-- Release 1.0 freigegeben: Homepage-Karte und Manual liegen im Homepage-Branch ar5ch-card, mergen, wenn alle Dateien da sind.
+- 1.0 ist raus (22.12.2026): Windows, Mac, Linux, Homepage-Karte, Manual, Discord. Nichts Offenes.
+- Nicht geprueft: in einer echten DAW, Vergleich mit einem echten AS-1.
 
 ## Werkzeuge
 - Bilder: AR5CH_VIEW=0|1|2 [AR5CH_PLAY=1] Ar5chShot out.png 1.5 3
