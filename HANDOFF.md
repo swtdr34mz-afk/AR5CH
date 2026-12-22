@@ -11,6 +11,12 @@
 - Vom Original weggelassen: Quick Programs, Alternate Tunings, SysEx.
 - Tooltips und Manual kommen aus docs/manual-entry.py (Werkzeuge: tools/manuals der Homepage).
 
+- Rueckmeldung 1 (22.12.2026), umgesetzt: Oszillator waermer/dichter (gemessen gegen PROBLEM 10: hot(), topS/bodyS, VCA-Rundung,
+  FINISH ohne Exciter/Luft); Stopp der DAW haelt PLAY-Sequenz, Arp und HOLD sofort an (Engine::host, seqWaiting: PLAY glimmt und
+  laeuft mit der DAW wieder los); Notenlaengen (Program::len, LEN_OVER = in die naechste Note: gebunden, GLIDE gleitet);
+  im SEQ markieren (Strg), Enden ziehen, MARK, LEGATO; Staubkoerner und zwei Staubhaerchen.
+- Eigene Tastenkuerzel im Plugin absichtlich keine: das Fenster soll der DAW die Leertaste nicht wegnehmen.
+
 ## Offen
 - Urteil zu Klang und Look (PR mit hold + test: nur Windows-Build).
 - Fuer den Release: Label test und hold weg (Mac + Linux bauen dann), Homepage-Karte + Manual, Icon RSCH.

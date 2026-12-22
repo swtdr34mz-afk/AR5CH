@@ -113,6 +113,7 @@ void Ar5chProcessor::mirrorSteps(const Program &p)
         stepMirror[i].store(p.step[i]);
         velMirror[i].store(p.vel[i]);
         slewMirror[i].store(p.slew[i]);
+        lenMirror[i].store(p.len[i]);
         for (int k = 0; k < NLOCK; k++) lockMirror[k][i].store(p.lock[k][i]);
     }
 }
@@ -122,6 +123,7 @@ void Ar5chProcessor::stepsOf(Program &p) const
         p.step[i] = (int8_t)stepMirror[i].load();
         p.vel[i] = (int8_t)velMirror[i].load();
         p.slew[i] = (int8_t)slewMirror[i].load();
+        p.len[i] = (int8_t)lenMirror[i].load();
         for (int k = 0; k < NLOCK; k++) p.lock[k][i] = (int16_t)lockMirror[k][i].load();
     }
 }
@@ -205,7 +207,7 @@ bool Ar5chProcessor::edited() const
     Program now = s;
     stepsOf(now);
     return std::memcmp(now.step, s.step, sizeof s.step) != 0 || std::memcmp(now.vel, s.vel, sizeof s.vel) != 0
-        || std::memcmp(now.slew, s.slew, sizeof s.slew) != 0 || std::memcmp(now.lock, s.lock, sizeof s.lock) != 0;
+        || std::memcmp(now.slew, s.slew, sizeof s.slew) != 0 || std::memcmp(now.len, s.len, sizeof s.len) != 0 || std::memcmp(now.lock, s.lock, sizeof s.lock) != 0;
 }
 
 void Ar5chProcessor::setCompare(bool on)
@@ -239,6 +241,7 @@ void Ar5chProcessor::programToXml(const Program &p, juce::XmlElement &x)
     put("seq", [&](int i) { return p.step[i]; });
     put("vel", [&](int i) { return p.vel[i]; });
     put("slew", [&](int i) { return p.slew[i]; });
+    put("len", [&](int i) { return p.len[i]; });
     for (int k = 0; k < NLOCK; k++) put(LOCK_ID[k], [&](int i) { return p.lock[k][i]; });
 }
 
@@ -256,6 +259,7 @@ bool Ar5chProcessor::programFromXml(const juce::XmlElement &x, Program &p)
     get("seq", -2, 127, [&](int i, int v) { p.step[i] = (int8_t)v; });
     get("vel", 1, 127, [&](int i, int v) { p.vel[i] = (int8_t)v; });
     get("slew", 0, 1, [&](int i, int v) { p.slew[i] = (int8_t)v; });
+    get("len", 0, LEN_OVER, [&](int i, int v) { p.len[i] = (int8_t)v; });
     for (int k = 0; k < NLOCK; k++) get(LOCK_ID[k], -1, 1000, [&](int i, int v) { p.lock[k][i] = (int16_t)v; });
     return true;
 }
@@ -412,6 +416,7 @@ void Ar5chProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBu
             case C_STEP: engine.setStep(c.v >> 8, (c.v & 255) - 128); break;
             case C_STEPVEL: engine.setStepVel(c.v >> 8, c.v & 255); break;
             case C_SLEW: engine.setStepSlew(c.v >> 8, c.v & 255); break;
+            case C_LEN: engine.setStepLen(c.v >> 8, c.v & 255); break;
             case C_LOCK: engine.setStepLock((c.v / 2048) >> 6, (c.v / 2048) & 63, c.v % 2048 - 1); break;
             case C_PANIC: engine.panic(); break;
             default: break;
@@ -449,6 +454,7 @@ void Ar5chProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBu
     lfoLed.store(engine.lfoLed(), std::memory_order_relaxed);
     gateLed.store(engine.gateLed(), std::memory_order_relaxed);
     seqOn.store(engine.seqRunning(), std::memory_order_relaxed);
+    seqWait.store(engine.seqWaiting(), std::memory_order_relaxed);
     beat.store(engine.beat(), std::memory_order_relaxed);
     noteNow.store(engine.lineNote(), std::memory_order_relaxed);
     hostRuns.store(playing, std::memory_order_relaxed);
@@ -457,7 +463,7 @@ void Ar5chProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBu
     stepNow.store(engine.stepShown(), std::memory_order_relaxed);
     /* what was recorded, into the program that is kept */
     for (int v = 0, i; (i = engine.takeStepChange(v)) != -1;) {
-        if (i >= 0 && i < NSTEP) { const int nt = v < 0 || (v & 255) >= 128 ? (int)(int8_t)(v & 255) : v & 255; stepMirror[i].store(nt); velMirror[i].store(juce::jlimit(1, 127, (v - nt) / 256)); }
+        if (i >= 0 && i < NSTEP) { const int nt = v < 0 || (v & 255) >= 128 ? (int)(int8_t)(v & 255) : v & 255; stepMirror[i].store(nt); lenMirror[i].store(0); velMirror[i].store(juce::jlimit(1, 127, (v - nt) / 256)); }
         else if (i >= 128 && i < 128 + NSTEP) slewMirror[i - 128].store(v);
         else if (i == NSTEP) params[P_SEQLEN]->setValueNotifyingHost(params[P_SEQLEN]->convertTo0to1((float)v));
         else if (i == -2) mirrorSteps(engine.program());

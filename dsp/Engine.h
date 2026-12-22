@@ -34,6 +34,7 @@ public:
     void setStep(int i, int v);
     void setStepVel(int i, int v);
     void setStepSlew(int i, int v);
+    void setStepLen(int i, int v);               /* 0, 5..100, LEN_OVER */
     void setStepLock(int k, int i, int v);
     void setVcm(float amount);
     void setFinish(bool on) { finishOn = on; }
@@ -51,7 +52,10 @@ public:
        write a step while recording, SLEW marks the last one written; CLEAR empties the sequence; RESTART jumps to its first step */
     enum Button { B_PLAY, B_REC, B_REST, B_TIE, B_SLEW, B_CLEAR, B_RESTART };
     void button(int b);
+    /* the host's transport. It stops: the sequence, the arpeggio and what HOLD keeps stop with it, at once; a sequence that
+       PLAY had started waits (seqWaiting) and goes on when the host starts again */
     void host(bool playing, double ppq, double bpm);
+    bool seqWaiting() const { return waitShow; }
     void render(float *L, float *R, int n);
     /* for the panel's lights and display */
     float envLed() const { return envShow; }
@@ -72,7 +76,7 @@ private:
     float sr = 44100.0f;
     bool finishOn = true;
     float envShow = 0.0f, lfoShow = 0.0f, beatShow = 0.0f;
-    bool gateShow = false, runShow = false, recShow = false;
+    bool gateShow = false, runShow = false, recShow = false, waitShow = false;
     int stepShow = -1;
     Impl *d = nullptr;
 };

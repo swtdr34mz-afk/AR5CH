@@ -63,7 +63,7 @@ const ParamDef PARAMS[NPARAM] = {
     OO("at_lp", "Aftertouch > LPF Cutoff", 1), OO("at_hp", "Aftertouch > HPF Cutoff", 0), OO("at_vca", "Aftertouch > VCA", 0), OO("at_lfo", "Aftertouch > LFO Amount", 0),
     OO("fxon", "Effects", 1), CH("fx1", "FX 1 Type", NFX1, F1_OFF, FX1_NAME), KN("fx1mix", "FX 1 Mix", 350), KN("fx1p1", "FX 1 Param 1", 500), KN("fx1p2", "FX 1 Param 2", 400),
     OO("fx1sync", "FX 1 Sync", 1), CH("fx2", "FX 2 Type", NFX2, F2_OFF, FX2_NAME), KN("fx2mix", "FX 2 Mix", 500), KN("fx2p1", "FX 2 Rate", 300), KN("fx2p2", "FX 2 Depth", 600),
-    KN("glide", "Glide Rate", 250), CH("glmode", "Glide Mode", NGLIDEMODE, GM_FXRTA, GLMODE_NAME), OO("glon", "Glide", 0),
+    KN("glide", "Glide Rate", 450), CH("glmode", "Glide Mode", NGLIDEMODE, GM_FXRTA, GLMODE_NAME), OO("glon", "Glide", 0),
     CH("keymode", "Key Mode", NKEYMODE, KM_LAST, KEYMODE_NAME), {"bendrange", "Pitch Bend Range", 0, 12, 2, K_NUM, nullptr}, CH("scale", "Pad Scale", NSCALE, 0, SCALE_NAME),
     OO("arp", "Arpeggiator", 0), CH("arpmode", "Arp Mode", NARPMODE, AM_UP, ARPMODE_NAME), {"arpoct", "Arp Range", 1, 3, 1, K_NUM, nullptr}, OO("hold", "Hold", 0),
     CH("div", "Time Divide", NTIMEDIV, TD_16, DIV_NAME), KN("gatelen", "Gate Length", 500), {"seqlen", "Seq Length", 1, NSTEP, 16, K_NUM, nullptr},
@@ -201,6 +201,7 @@ void programInit(Program &p)
     for (int i = 0; i < NSTEP; i++) {
         p.step[i] = i < 16 ? first[i] : ST_REST;
         p.vel[i] = (int8_t)(i % 4 == 0 ? 112 : 92);
+        p.len[i] = 0;
         for (int k = 0; k < NLOCK; k++) p.lock[k][i] = LOCK_OFF;
     }
 }

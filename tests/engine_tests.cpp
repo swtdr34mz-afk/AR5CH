@@ -285,6 +285,43 @@ int main(int argc, char **argv)
         e.noteOff(1, 60);
         play(e, 0.5f);
         CHECK(e.lineNote() < 0, "KEY: does not stop");
+        /* PLAY's sequence and the host's transport: STOP silences it at once, START brings it back, PLAY takes it away */
+        p.p[P_SEQSTART] = SS_PLAY; p.p[P_CUT] = 1000; p.p[P_GATELEN] = 1000; p.p[P_AR] = 0;
+        fresh(e, p);
+        double q = 0;
+        auto roll = [&](float sec) { float pk = 0; for (int i = 0; i < (int)(sec * SR / 256); i++) { e.host(true, q, 120); pk = std::max(pk, play(e, 256 / SR).peak); q += 256 / SR * 2; } return pk; };
+        e.button(Engine::B_PLAY); play(e, 0.3f); roll(0.6f);
+        CHECK(e.seqRunning(), "PLAY, then the host: it does not run on");
+        e.noteOn(1, 60, 0.8f); roll(0.1f);
+        e.host(false, q, 120); play(e, 0.03f);
+        CHECK(!e.seqRunning() && e.seqWaiting() && e.lineNote() < 0, "the host stops, the sequence plays on");
+        e.noteOff(1, 60);
+        { play(e, 0.15f); const float s1 = play(e, 0.35f).peak, s2 = play(e, 1.0f).peak; CHECK(s1 < 0.02f && s2 < 1e-3f, "sound after the host stops: %.4f, %.4f, note %d", (double)s1, (double)s2, e.lineNote()); }
+        CHECK(roll(0.3f) > 0.05f && e.seqRunning(), "the host starts again, the sequence does not");
+        e.button(Engine::B_PLAY); roll(0.1f); e.host(false, q, 120); play(e, 0.1f); roll(0.3f);
+        CHECK(!e.seqRunning(), "PLAY off, and it comes back with the host");
+        for (int arp = 0; arp < 2; arp++) {                              /* (HOLD: a chord in the arpeggio, a held note) */
+            Program h = open(); h.p[P_HOLD] = 1; h.p[P_ARP] = (int16_t)arp; h.p[P_AR] = 0;
+            fresh(e, h); roll(0.05f); e.noteOn(1, 48, 0.8f); roll(0.2f); e.noteOff(1, 48);
+            CHECK(roll(0.4f) > 0.05f, "HOLD does not hold (arp %d)", arp);
+            e.host(false, q, 120); play(e, 0.3f);
+            CHECK(play(e, 0.5f).peak < 1e-3f, "HOLD drones on after the host's stop (arp %d)", arp);
+        }
+        /* GLIDE in the sequence: a note drawn into the next slides, a short one does not; GATE LENGTH at its end slides too */
+        for (int mode = 0; mode < NGLIDEMODE; mode++)
+            for (int k = 0; k < 4; k++) {                                /* (k: 0 short, 1 drawn into the next, 2 GATE full, 3 drawn, GLIDE off) */
+                Program h = open();
+                for (int i = 0; i < NSTEP; i++) h.step[i] = ST_REST;
+                h.step[0] = 48; h.step[1] = 72; h.p[P_SEQLEN] = 4; h.p[P_DIV] = TD_4; h.p[P_GLON] = k < 3; h.p[P_GLMODE] = (int16_t)mode;
+                h.p[P_GLIDE] = 640; h.p[P_GATELEN] = k == 2 ? 1000 : 500; h.len[0] = k == 1 || k == 3 ? LEN_OVER : 0; h.len[1] = 100;
+                fresh(e, h); e.host(false, 0, 120); e.button(Engine::B_PLAY);
+                auto g = play(e, 1.0f);
+                int up = 0;                                              /* the rate just after step 2: crossings in its first 60 ms */
+                for (int i = (int)(0.505f * SR); i < (int)(0.565f * SR); i++) up += g.L[(size_t)i] <= 0 && g.L[(size_t)i + 1] > 0;
+                const bool slid = up < 24, want = k == 1 || k == 2 || (k == 0 && mode < GM_FXRTA);   /* (523 Hz: 31; on its way up: fewer) */
+                CHECK(slid == want, "glide in the sequence, mode %d, case %d: %d crossings", mode, k, up);
+                CHECK((rms(g.L, 0.40f, 0.49f) > 0.05f) == (k != 0), "the step's length, case %d", k);
+            }
         /* recording */
         fresh(e, open()).button(Engine::B_REC);
         e.noteOn(1, 50, 0.7f); play(e, 0.05f); e.noteOff(1, 50);

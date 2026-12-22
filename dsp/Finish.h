@@ -3,11 +3,11 @@
  * Copyright (C) 2026 swtdr34mz (AR5CH) */
 /* FINISH: the last stage before the output's guard, always on unless switched off - a hint of a good console, not an
  * effect (about 10-15 %, never heard as a compressor):
- *   - EQ: weight in the lows (a shelf, the slight bump of a transformer at ~80 Hz), the boxy low mids eased, a
- *     broad creamy lift round 900 Hz, presence at 3 kHz, air on top - and above 17 kHz rolled off, warm;
+ *   - EQ, a mono's: weight in the lows (a shelf, the slight bump of a transformer at ~80 Hz), a broad creamy lift
+ *     round 900 Hz; from 3 kHz up it leans back, above 14 kHz rolled off - warm, nothing that spits;
  *   - an exciter that listens to what is played (the keys held, how low, how many):
  *       a bass (one low note)  - its 2nd and 3rd harmonics brought out (heard on small speakers too), less air;
- *       a single line          - the top's overtones (definition);
+ *       (the top's exciter of the polyphonic synths is off: on a single line it only fizzes);
  *       chords                 - the least saturation (many notes: intermodulation is mud), a little more air and
  *                                the low mids eased a little more;
  *     the three blended smoothly (a quarter of a second), no step heard;
@@ -25,11 +25,11 @@ public:
         sr = (float)sampleRate;
         lowShelf.shelf(sr, 100.0f, 1.5f, true);
         bump.peak(sr, 78.0f, 0.8f, 1.3f);
-        box.peak(sr, 360.0f, -1.0f, 0.8f);
+        box.peak(sr, 360.0f, 0.0f, 0.8f);
         cream.peak(sr, 900.0f, 0.6f, 0.55f);
-        pres.peak(sr, 3000.0f, 1.0f, 0.7f);
-        air.shelf(sr, 11000.0f, 1.8f, false);
-        warm.lp(sr, std::fmin(17500.0f, sr * 0.45f));
+        pres.peak(sr, 3200.0f, -1.2f, 0.6f);
+        air.shelf(sr, 9000.0f, -2.0f, false);
+        warm.lp(sr, std::fmin(14000.0f, sr * 0.45f));
         exHp.hp(sr, 3200.0f);
         exLp.lp(sr, std::fmin(15000.0f, sr * 0.45f));
         bsLp.lp(sr, 220.0f);
@@ -58,7 +58,7 @@ public:
             mBass += (tBass - mBass) * smK;
             mChord += (tChord - mChord) * smK;
             mLine += (tLine - mLine) * smK;
-            const float exTop = 0.55f * mLine + 0.30f * mBass + 0.22f * mChord;   /* the top's overtones */
+            const float exTop = 0.0f;                                             /* (a mono is always a single line: the exciter only made it fizz) */
             const float exLow = 0.55f * mBass + 0.12f * mLine;                    /* the bass's harmonics */
             const float airX = 0.08f * mChord - 0.06f * mBass;                    /* air, a little more or less */
             const float boxX = 0.10f * mChord;                                    /* the low mids, eased for chords */

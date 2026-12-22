@@ -54,6 +54,13 @@ public:
     int octave = 0, semitone = 0;               /* the pads' */
     int page = 0, lane = 0, rollLow = 42;       /* SEQ: the page, the lane under the roll (0 velocity, then the locks), the roll's lowest note */
     bool follow = true;
+    bool sel[ar5::NSTEP] = {};                  /* the notes marked in the roll */
+    int selCount() const;
+    void mark(bool on);                         /* all of them, or none */
+    void legato();                              /* the marked notes (none marked: all) each into the next, or back to GATE LENGTH */
+    double noteLen(int s) const;                /* a note's length in steps, its ties with it */
+    int noteRoom(int s) const;                  /* how many steps to the next note */
+    void setNoteLen(int s, double steps);       /* (past the next note's start: drawn into it) */
     double clearAt = -1e9;
 
 private:

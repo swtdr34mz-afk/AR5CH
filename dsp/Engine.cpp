@@ -54,6 +54,7 @@ const float *blepTables()
 namespace
 {
 constexpr int BLOCK = 16;
+constexpr long NOSTEP = -0x7fffffffL;                                   /* (no step yet; -1 is one, before the song starts) */
 /* the clock's steps a quarter note, and how much of a pair the first step takes (swing) */
 const float SPQ[NTIMEDIV] = {0.5f, 1.0f, 1.0f / 0.75f, 2.0f, 2.0f, 3.0f, 4.0f, 4.0f, 6.0f, 8.0f};
 inline bool swung(int div) { return div == TD_8S || div == TD_16S; }
@@ -151,11 +152,12 @@ inline float stage(float x)
     const float t2 = t * t;
     return L * t * (27.0f + t2) / (27.0f + 9.0f * t2);
 }
-/* the mixer runs hot, a little lopsided (even harmonics) */
+/* the mixer runs hot into the filter, a little lopsided (even harmonics): one oscillator already leans on it, two and
+ * the sub press into each other as in one circuit - denser and rounder, not louder */
 inline float hot(float in)
 {
-    const float h = in * 1.12f;
-    return 1.5f * softT((h + 0.05f * h * h) * (1.0f / 1.5f));
+    const float h = in * 2.3f;
+    return 0.92f * softT((h + 0.10f * h * h) * (1.0f / 1.5f));
 }
 struct Ladder {
     float s1 = 0, s2 = 0, s3 = 0, s4 = 0;
@@ -245,6 +247,7 @@ struct Engine::Impl {
     bool gate = false;
     int note = 60;
     float vel = 1.0f, velSm = 1.0f, pitch = 60.0f, glide = 0.0f;         /* (glide: semitones a sample; 0: at once) */
+    float topS = 0, bodyS = 0;                                           /* (the oscillators' own tone: top rounded, body up) */
     float dr1 = 0, dr2 = 0, dw1 = 0, dw2 = 0;
     int drN = 0;
     uint32_t rng = 0x9E3779B9u;
@@ -260,14 +263,15 @@ struct Engine::Impl {
     /* the arpeggio */
     int arp[48] = {}, nArp = 0, arpI = -1, arpDir = 1;
     /* the sequence */
-    bool run = false, rec = false;
+    bool run = false, rec = false, wait = false;                         /* (wait: the host stopped it) */
     int recPos = 0, recN = 0, transpose = 0;
     int lk[NLOCK] = {LOCK_OFF, LOCK_OFF, LOCK_OFF, LOCK_OFF};
     /* the clock */
     bool wasActive = false;
     int playing = -1;                                                    /* (the note the clock holds) */
     double freePos = 0.0, hostPpq = 0.0, hostBpm = 120.0, beatPos = 0.0;
-    long lastStep = -1;
+    long lastStep = NOSTEP;
+    bool over = false, full = false;                                     /* (the note reaches into the next; GATE LENGTH at its end) */
     int stepIdx = -1, clkN = 0;
     bool hostPlaying = false;
     int chgI[80] = {}, chgV[80] = {}, nChg = 0;
@@ -301,6 +305,7 @@ void Engine::prepare(double s)
     d->pitch = 60.0f;
     d->flip = 0.0f;
     d->velSm = 0.8f;
+    d->topS = d->bodyS = 0.0f;
     panic();
 }
 /* (a mono's one card: taken from a set of six, so it has a character of its own) */
@@ -319,13 +324,13 @@ static int pick(const Engine::Impl &D, const Program &P)                  /* the
     default: return k[n - 1];
     }
 }
-static void lineOn(Engine::Impl &D, const Program &P, float sr, int note, float vel, bool legato, bool slew = false, bool forceNoTrig = false)
+static void lineOn(Engine::Impl &D, const Program &P, float sr, int note, float vel, bool legato, bool slew = false, bool forceNoTrig = false, bool bound = false)
 {
     note = std::clamp(note, 0, 127);
     const float dist = std::fabs((float)note - D.pitch);
     D.glide = 0.0f;
     const int gm = P.p[P_GLMODE];
-    const bool g = P.p[P_GLON] && P.p[P_GLIDE] > 0 && (legato || gm < GM_FXRTA);
+    const bool g = P.p[P_GLON] && P.p[P_GLIDE] > 0 && (legato || bound || gm < GM_FXRTA);
     if ((g || slew) && dist > 0.001f) {
         const float t = g ? 0.004f * std::pow(1250.0f, (float)P.p[P_GLIDE] * 0.001f) : 0.055f;   /* (4 ms .. 5 s; a slewed step alone: 55 ms) */
         const bool rate = g && (gm == GM_FXRATE || gm == GM_FXRTA);
@@ -411,6 +416,7 @@ void Engine::setParam(int p, int v)
 void Engine::setStep(int i, int v) { if (i >= 0 && i < NSTEP) prog.step[i] = (int8_t)std::clamp(v, -2, 127); }
 void Engine::setStepVel(int i, int v) { if (i >= 0 && i < NSTEP) prog.vel[i] = (int8_t)std::clamp(v, 1, 127); }
 void Engine::setStepSlew(int i, int v) { if (i >= 0 && i < NSTEP) prog.slew[i] = v ? 1 : 0; }
+void Engine::setStepLen(int i, int v) { if (i >= 0 && i < NSTEP) prog.len[i] = (int8_t)(v <= 0 ? 0 : v > 100 ? LEN_OVER : std::max(5, v)); }
 void Engine::setStepLock(int k, int i, int v) { if (i >= 0 && i < NSTEP && k >= 0 && k < NLOCK) prog.lock[k][i] = (int16_t)std::clamp(v, -1, 1000); }
 
 int Engine::takeStepChange(int &value)
@@ -431,6 +437,7 @@ static void recordStep(Engine::Impl &D, Engine &E, int value, float vel)
     E.setStep(D.recPos, value);
     E.setStepVel(D.recPos, std::max(1, (int)std::lround(vel * 127.0f)));
     E.setStepSlew(D.recPos, 0);
+    E.setStepLen(D.recPos, 0);
     D.change(D.recPos, value + 256 * std::max(1, (int)std::lround(vel * 127.0f)));
     D.change(128 + D.recPos, 0);
     D.recPos++;
@@ -501,9 +508,10 @@ void Engine::allOff()
     D.sus = false;
     std::memset(D.susp, 0, sizeof D.susp);
     D.arpI = -1;
-    D.run = D.rec = false;
+    if (!D.hostPlaying) D.run = false;                                   /* (hosts send this at a loop's end, too: the sequence goes on) */
+    D.rec = false;
     D.playing = -1;
-    D.lastStep = -1;
+    D.wasActive = D.over = D.full = false;                               /* (whatever starts next, starts at its beginning) */
     D.transpose = 0;
     for (int &l : D.lk) l = LOCK_OFF;
     lineOff(D);
@@ -512,6 +520,7 @@ void Engine::panic()
 {
     allOff();
     Impl &D = *d;
+    D.run = D.wait = false;
     D.fe = Env();
     D.ae = Env();
     D.lp = Ladder();
@@ -531,6 +540,23 @@ void Engine::panic()
 }
 void Engine::host(bool playing, double ppq, double bpm)
 {
+    Impl &D = *d;
+    if (D.hostPlaying && !playing) {
+        const bool clocked = D.wasActive, held = prog.p[P_HOLD] && D.nLatch > 0;
+        if (D.run) { D.run = false; D.wait = true; }
+        D.nLatch = 0;
+        rebuildArp(D, prog);
+        if (clocked || held) {                                           /* (and no key takes over: its note off is on its way) */
+            lineOff(D);
+            D.playing = -1;
+            D.wasActive = false;
+            for (int &l : D.lk) l = LOCK_OFF;
+        }
+    } else if (!D.hostPlaying && playing) {
+        if (D.wait && !D.rec) { D.run = true; D.transpose = 0; }
+        D.wait = false;
+        D.lastStep = NOSTEP;                                             /* (running already: from here on in the host's bar) */
+    }
     d->hostPlaying = playing;
     d->hostPpq = ppq;
     if (bpm > 10.0 && bpm < 1000.0) d->hostBpm = bpm;
@@ -543,6 +569,7 @@ void Engine::button(int b)
     case B_PLAY:
         if (D.rec) button(B_REC);
         D.run = !D.run;
+        D.wait = false;
         if (D.run) { if (D.gate) lineOff(D); D.transpose = 0; }
         break;
     case B_REC:
@@ -553,11 +580,11 @@ void Engine::button(int b)
         } else {
             if (D.gate) lineOff(D);
             D.rec = true;
-            D.run = false;
+            D.run = D.wait = false;
             D.recPos = D.recN = 0;
         }
         break;
-    case B_RESTART: D.freePos = 0.0; D.lastStep = -1; D.stepIdx = -1; D.arpI = -1; D.arpDir = 1; break;
+    case B_RESTART: D.freePos = 0.0; D.lastStep = NOSTEP; D.stepIdx = -1; D.arpI = -1; D.arpDir = 1; break;
     case B_REST: if (D.rec) recordStep(D, *this, ST_REST, 0.75f); break;
     case B_TIE: if (D.rec) recordStep(D, *this, ST_TIE, 0.75f); break;
     case B_SLEW:
@@ -569,6 +596,7 @@ void Engine::button(int b)
         for (int i = 0; i < NSTEP; i++) prog.step[i] = ST_REST;
         std::memcpy(prog.vel, z.vel, sizeof z.vel);
         std::memcpy(prog.slew, z.slew, sizeof z.slew);
+        std::memcpy(prog.len, z.len, sizeof z.len);
         std::memcpy(prog.lock, z.lock, sizeof z.lock);
         D.nChg = 0;
         D.change(-2, 0);
@@ -595,6 +623,7 @@ void Engine::render(float *L, float *R, int n)
         std::fill(R, R + n, 0.0f);
         envShow = 0.0f;
         gateShow = runShow = false;
+        waitShow = D.wait;
         recShow = D.rec;
         stepShow = D.rec ? D.recPos % NSTEP : -1;
         lfoShow = 0.0f;
@@ -610,6 +639,7 @@ void Engine::render(float *L, float *R, int n)
     const int div = std::clamp((int)P.p[P_DIV], 0, NTIMEDIV - 1), seqLen = std::clamp((int)P.p[P_SEQLEN], 1, NSTEP);
     const bool os2 = sr < 70000.0f;
     const float wLp = PI / (sr * (os2 ? 2.0f : 1.0f));
+    const float topK = 1.0f - std::exp(-2.0f * PI * 8500.0f / sr), bodyK = 1.0f - std::exp(-2.0f * PI * 380.0f / sr);
     const float noiseG = std::sqrt(sr / 44100.0f);
     float peakOut = 0.0f;
 
@@ -617,7 +647,7 @@ void Engine::render(float *L, float *R, int n)
         const int m = std::min(BLOCK, n - at);
         /* ---- the clock: the arpeggio's and the sequence's steps */
         const bool seq = seqActive(D, P), act = seq || (P.p[P_ARP] && D.nArp > 0 && !D.rec);
-        if (act && !D.wasActive) { D.freePos = 0.0; D.lastStep = -1; D.arpI = -1; D.arpDir = 1; D.stepIdx = -1; D.clkN = 0; if (D.gate) lineOff(D); D.playing = -1; }
+        if (act && !D.wasActive) { D.freePos = 0.0; D.lastStep = NOSTEP; D.arpI = -1; D.arpDir = 1; D.stepIdx = -1; D.clkN = 0; D.over = D.full = false; if (D.gate) lineOff(D); D.playing = -1; }
         if (!act && D.wasActive) clockStop(D, P, sr);
         D.wasActive = act;
         if (act) {
@@ -642,24 +672,32 @@ void Engine::render(float *L, float *R, int n)
                         for (int k = 0; k < NLOCK; k++) D.lk[k] = P.lock[k][i];
                         if (v >= 0) {
                             const bool slide = P.slew[i] && D.playing >= 0 && D.gate;
-                            if (!slide && D.gate) lineOff(D);
-                            D.playing = std::clamp(v + D.transpose, 0, 127);
-                            lineOn(D, P, sr, D.playing, (float)std::max<int>(1, P.vel[i]) / 127.0f, slide, slide, slide);
+                            const int nt = std::clamp(v + D.transpose, 0, 127);
+                            const bool tied = !slide && D.over && D.playing >= 0 && D.gate && nt != D.playing;   /* (drawn into this one: legato) */
+                            const bool bound = D.full && D.playing >= 0 && D.gate;
+                            if (!slide && !tied && D.gate) lineOff(D);
+                            D.playing = nt;
+                            lineOn(D, P, sr, nt, (float)std::max<int>(1, P.vel[i]) / 127.0f, slide || tied, slide, slide, bound);
                         }
                     }
                 } else {
                     const int note = arpNext(D, P);
                     if (note >= 0) {
+                        const bool bound = D.full && D.playing >= 0 && D.gate;
                         if (D.gate) lineOff(D);
                         const int src = std::max(0, note);
                         float ve = D.hvel[src];
                         for (int o = 1; ve <= 0.0f && src - 12 * o >= 0 && o < 3; o++) ve = D.hvel[src - 12 * o];
                         D.playing = note;
-                        lineOn(D, P, sr, note, ve > 0.0f ? ve : 0.8f, false);
+                        lineOn(D, P, sr, note, ve > 0.0f ? ve : 0.8f, false, false, false, bound);
                     }
                 }
             }
-            if (D.playing >= 0 && D.gate && frac >= (double)gateLen && gateLen < 0.999f) {
+            const int ln = seq && D.stepIdx >= 0 ? P.len[D.stepIdx] : 0;
+            const float gl = ln > 0 ? (float)ln * 0.01f : gateLen;
+            D.over = ln >= LEN_OVER;
+            D.full = ln == 0 && gateLen >= 0.999f;
+            if (D.playing >= 0 && D.gate && frac >= (double)gl && gl < 0.999f) {
                 bool on = false;
                 if (seq && D.stepIdx >= 0) { const int nx = (D.stepIdx + 1) % seqLen; on = P.step[nx] == ST_TIE || (P.step[nx] >= 0 && P.slew[nx]); }
                 if (!on) lineOff(D);
@@ -682,7 +720,7 @@ void Engine::render(float *L, float *R, int n)
         D.ae.sus = K(P_AS);
         /* SLOP: a slow wander of its own for each oscillator, a trace of it always there */
         if (--D.drN <= 0) { D.drN = (int)(sr / BLOCK * (1.5f + 1.25f * (1.0f + rndF(D.rng)))); D.dw1 = rndF(D.rng); D.dw2 = rndF(D.rng); }
-        const float dk = 1.0f - std::exp(-(float)BLOCK / (1.2f * sr)), slop = 0.4f + 14.0f * K(P_SLOP) * K(P_SLOP);
+        const float dk = 1.0f - std::exp(-(float)BLOCK / (1.2f * sr)), slop = 0.15f + 14.0f * K(P_SLOP) * K(P_SLOP);
         D.dr1 += (D.dw1 - D.dr1) * dk;
         D.dr2 += (D.dw2 - D.dr2) * dk;
 
@@ -741,7 +779,7 @@ void Engine::render(float *L, float *R, int n)
             }
             const float p = D.pitch + D.bendS.b * br + tune;
             const float pmF = D.pmF.b * fen, pmO = D.pmO.b;
-            float semi2 = o2s + (swtd_vcm_cents(&card2, p) + D.dr2 * slop) * 0.01f + (lO2 ? lfo * 12.0f : 0.0f) + slider * sO2 + press * aO2 + (o2key ? p : p - D.pitch + 60.0f);
+            float semi2 = o2s + (0.7f * swtd_vcm_cents(&card, p) + 0.3f * swtd_vcm_cents(&card2, p) + D.dr2 * slop) * 0.01f + (lO2 ? lfo * 12.0f : 0.0f) + slider * sO2 + press * aO2 + (o2key ? p : p - D.pitch + 60.0f);
             float inc2 = low ? fexp2((semi2 - 60.0f) * (1.0f / 12.0f)) / sr : 440.0f * fexp2((semi2 - 69.0f) * (1.0f / 12.0f)) / sr;
             inc2 = clampf(inc2, 1e-7f, 0.45f);
             w2.set(D.sh2.b, D.pw2.b + (lPW ? lfo * 0.45f : 0.0f));
@@ -758,7 +796,12 @@ void Engine::render(float *L, float *R, int n)
             D.subd[D.subw & 15] = 1.0f - 4.0f * std::fabs((D.o1.ph + D.flip) * 0.5f - 0.5f);
             const float sub = D.subd[(D.subw - (BL_H)) & 15];
             D.subw++;
-            float x = D.m1.b * o1 + D.m2.b * o2 + D.sub.b * sub + D.noise.b * rndF(D.rng);
+            /* (a transistor core's edges are not a computer's: the top falls off gently from 8.5 kHz, the fundamental stands on
+               more) */
+            const float osc = D.m1.b * o1 + D.m2.b * o2 + D.sub.b * sub;
+            D.topS = flushDn(D.topS + (osc - D.topS) * topK);
+            D.bodyS = flushDn(D.bodyS + (D.topS - D.bodyS) * bodyK);
+            float x = D.topS + 0.28f * D.bodyS + D.noise.b * rndF(D.rng);
             /* -- the low-pass (first, as on the original) */
             float cut = 4.321928f + D.cut.b * 9.965784f + card.cutoff + (D.cc.b - 0.5f) * 8.0f + D.lpA.b * fen * lvel + lkey * (p - 60.0f) * (1.0f / 12.0f)
                       + (lLP ? lfo * 4.0f : 0.0f) + slider * sLP + press * aLP;
@@ -801,6 +844,7 @@ void Engine::render(float *L, float *R, int n)
             /* -- the VCA */
             D.velSm += (avel - D.velSm) * velK;
             const float lu = lsh == LS_TRI || lsh == LS_RANDOM ? 0.5f + 0.5f * D.lval : D.lval, trem = lVCA ? 1.0f - std::fabs(lamt) * (lamt < 0.0f ? lu : 1.0f - lu) : 1.0f;
+            y = softT(y * 0.8f) * 1.25f;                                   /* (the VCA rounds its peaks off) */
             const float o = y * aen * D.amp.b * D.velSm * trem * maxf(0.0f, 1.0f + press * aVC) * card.level * 0.9f;
             L[si] = R[si] = o * 1.15f;
         }
@@ -836,6 +880,7 @@ void Engine::render(float *L, float *R, int n)
     envShow = D.ae.v;
     lfoShow = P.p[P_LSHAPE] == LS_TRI || P.p[P_LSHAPE] == LS_RANDOM ? 0.5f + 0.5f * D.lval : D.lval;
     gateShow = D.gate;
+    waitShow = D.wait;
     recShow = D.rec;
     stepShow = D.rec ? D.recPos % NSTEP : (runShow ? D.stepIdx : -1);
 }

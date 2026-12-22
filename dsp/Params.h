@@ -91,13 +91,14 @@ struct Program;
 void paramText(int p, int v, char *out, int n, const int16_t *all = nullptr);
 std::string tipName(int p);
 
-constexpr int NAME_LEN = 20;
+constexpr int NAME_LEN = 20, LEN_OVER = 110;
 struct Program {
     char name[NAME_LEN];
     int16_t p[NPARAM];
     int8_t step[NSTEP];        /* a note 0..127, ST_REST or ST_TIE */
     int8_t vel[NSTEP];         /* each step's velocity, 1..127 */
     int8_t slew[NSTEP];        /* 1: the pitch slides into this step, the note before runs on */
+    int8_t len[NSTEP];         /* how long it sounds: 0 as GATE LENGTH says, 5..100 % of the step, LEN_OVER into the next note (they glide) */
     int16_t lock[NLOCK][NSTEP];/* LOCK_OFF, or what this step sets the control to */
 };
 void programInit(Program &p);

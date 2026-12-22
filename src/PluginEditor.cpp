@@ -66,17 +66,20 @@ bool hostMenu(juce::Component &c, const juce::MouseEvent &e, juce::RangedAudioPa
     return true;
 }
 /* a print on the panel, fitted into its room, never over it */
+thread_local std::vector<Rect> *printedAt = nullptr;                          /* (while the panel is painted: where its print is - dust keeps off it) */
 void print(juce::Graphics &g, const juce::String &t, float cx, float cy, float size, float room = 120.0f, float alpha = 1.0f, bool bold = false, Justification j = Justification::centred)
 {
     g.setColour(PRINT.withAlpha(alpha));
     g.setFont(font(bold ? Face::title : Face::label, size));
     g.drawFittedText(t, Rect(room, size * 1.5f).withCentre({cx, cy}).toNearestInt(), j, 1, 0.8f);
+    if (printedAt) printedAt->push_back(Rect(j == Justification(Justification::centred) ? juce::jmin(room, textWidth(font(bold ? Face::title : Face::label, size), t)) : room, size * 1.2f).withCentre({cx, cy}));
 }
 /* the second function: black on a light box, as printed under the keys */
 void tag(juce::Graphics &g, const juce::String &t, float cx, float cy, float size = 11.5f)
 {
     auto f = font(Face::title, size);
     auto r = Rect(textWidth(f, t) + 9.0f, size + 4.0f).withCentre({cx, cy});
+    if (printedAt) printedAt->push_back(r);
     g.setColour(Colour(0xffa9aeb1));
     g.fillRect(r);
     g.setColour(Colour(0xff101113));
@@ -753,12 +756,19 @@ public:
                 const int row = low + 24 - nt;
                 const float vel = (float)P.velMirror[src].load() / 127.0f;
                 const bool nextTies = c < 15 && P.stepMirror[s + 1].load() == ST_TIE;
-                const float x0 = x + (v == ST_TIE ? 0.0f : 3.0f), x1 = x + CW - (nextTies ? 0.0f : 6.0f);
+                const bool nextHolds = P.slewMirror[(s + 1) % juce::jmax(1, len)].load() && P.stepMirror[(s + 1) % juce::jmax(1, len)].load() >= 0;
+                const bool marked = panel.sel[src];
+                const float x0 = x + (v == ST_TIE ? 0.0f : 3.0f), x1 = nextTies ? x + CW : juce::jmax(x0 + 9.0f, endX(c, s, nextHolds));
                 if (row >= 0 && row < 25) {
                     auto b = Rect(x0, NY + (float)row * RH + 1.0f, x1 - x0, RH - 3.0f);
                     if (play) { g.setColour(ICE.withAlpha(0.25f)); g.fillRoundedRectangle(b.expanded(3.0f), 5.0f); }
                     g.setColour((play ? ICE.interpolatedWith(juce::Colours::white, 0.6f) : ICE.interpolatedWith(Colour(0xff164a63), 0.75f - 0.75f * vel)).withAlpha(in ? 1.0f : 0.3f));
                     g.fillRoundedRectangle(b, 2.5f);
+                    if (marked) { g.setColour(juce::Colours::white.withAlpha(in ? 0.95f : 0.4f)); g.drawRoundedRectangle(b.expanded(0.6f), 3.0f, 1.8f); }
+                    if (!nextTies && b.getWidth() > 14.0f) {                /* (its end: a grip) */
+                        g.setColour(Colour(0xff04141c).withAlpha(0.55f));
+                        g.fillRect(b.getRight() - 5.0f, b.getY() + 2.5f, 1.4f, b.getHeight() - 5.0f);
+                    }
                 } else {                                                    /* (above or below what is shown: an arrow) */
                     juce::Path a;
                     const float ay = row < 0 ? NY + 5.0f : NY + 25 * RH - 5.0f, dir = row < 0 ? -1.0f : 1.0f, ax = x + CW * 0.5f;
@@ -806,6 +816,12 @@ public:
             } else
                 print(g, "-", x + CW * 0.5f, VY + VH * 0.5f, 14.0f, CW, 0.3f);
         }
+        if (mode == 4 && !box.isEmpty()) {                                  /* the frame that marks */
+            g.setColour(ICE.withAlpha(0.12f));
+            g.fillRect(box);
+            g.setColour(juce::Colours::white.withAlpha(0.8f));
+            g.drawRect(box, 1.2f);
+        }
     }
     void poll() override
     {
@@ -813,6 +829,7 @@ public:
         const int now = P.stepNow.load();
         if (const int pr = P.getCurrentProgram(); pr != fitted) {             /* (another program: the roll goes where its notes are) */
             fitted = pr;
+            panel.mark(false);
             int lo = 127, hi = 0;
             for (int s = 0; s < P.value(P_SEQLEN); s++) if (const int v = P.stepMirror[s].load(); v >= 0) { lo = juce::jmin(lo, v); hi = juce::jmax(hi, v); }
             if (lo <= hi) panel.rollLow = juce::jlimit(0, 103, hi - lo > 22 ? lo - 1 : (lo + hi) / 2 - 12);
@@ -820,8 +837,8 @@ public:
         if (panel.follow && now >= 0 && now / 16 != panel.page && (P.seqOn.load() || P.recOn.load())) panel.page = now / 16;
         juce::uint32 h = 2166136261u;
         auto mix = [&h](int v) { h = (h ^ (juce::uint32)v) * 16777619u; };
-        for (int s = panel.page * 16; s < panel.page * 16 + 16; s++) { mix(P.stepMirror[s].load()); mix(P.velMirror[s].load()); mix(P.slewMirror[s].load()); if (panel.lane > 0) mix(P.lockMirror[panel.lane - 1][s].load()); }
-        mix(panel.page); mix(panel.lane); mix(panel.rollLow); mix(P.value(P_SEQLEN)); mix(now);
+        for (int s = panel.page * 16; s < panel.page * 16 + 16; s++) { mix(P.stepMirror[s].load()); mix(P.velMirror[s].load()); mix(P.slewMirror[s].load()); mix(P.lenMirror[s].load()); mix(panel.sel[s]); if (panel.lane > 0) mix(P.lockMirror[panel.lane - 1][s].load()); }
+        mix(panel.page); mix(panel.lane); mix(panel.rollLow); mix(P.value(P_SEQLEN)); mix(P.value(P_GATELEN)); mix(now);
         if (h != shown) { shown = h; repaint(); }
     }
     void mouseDown(const juce::MouseEvent &e) override
@@ -829,6 +846,13 @@ public:
         const int c = col(e.position.x), s = panel.page * 16 + c;
         mode = 0;
         if (c < 0) return;
+        const int ed = edgeAt(e.position), hit = ed >= 0 ? ed : noteAt(e.position);
+        if (e.mods.isCommandDown()) {                                       /* Ctrl: marks - a note, a frame round many, on nothing all of them */
+            const bool roll = e.position.y >= NY && e.position.y < FY - 4.0f;
+            if (noteAt(e.position) >= 0) { const int h = noteAt(e.position); panel.sel[h] = !panel.sel[h]; saySel(); }
+            else if (roll) { mode = 4; boxAt = e.position; box = {}; }
+            return;
+        }
         if (e.mods.isPopupMenu()) { menu(s); return; }
         auto &P = panel.proc;
         if (tieBox(c).contains(e.position)) { P.setStep(s, P.stepMirror[s].load() == ST_TIE ? ST_REST : ST_TIE); return; }
@@ -836,6 +860,16 @@ public:
         if (e.position.y >= VY) { mode = 2; lane(e.position); return; }
         const int n = row(e.position.y);
         if (n < 0) return;
+        if (ed >= 0) {                                                       /* a note's end: longer, shorter - with it all that are marked */
+            mode = 5;
+            downAt = ed;
+            if (!panel.sel[ed]) panel.mark(false);
+            keep();
+            return;
+        }
+        if (hit >= 0 && panel.sel[hit]) { mode = 6; downAt = hit; downN = n; moved = false; keep(); return; }   /* a marked note: all of them up and down */
+        panel.mark(false);
+        if (hit >= 0 && hit != s) { mode = 0; return; }                      /* (the tail of a longer note) */
         if (P.stepMirror[s].load() == n) { mode = 3; downAt = s; downN = n; return; }   /* (let go without moving: cleared) */
         mode = 1;
         set(s, n);
@@ -844,6 +878,25 @@ public:
     {
         if (mode == 0) return;
         if (mode == 2) { lane(e.position); return; }
+        if (mode == 4) {
+            box = Rect(boxAt, e.position).getIntersection(Rect(LX, NY, 16 * CW, 25 * RH));
+            for (int c = 0; c < 16; c++) {
+                const int s = panel.page * 16 + c, v = panel.proc.stepMirror[s].load();
+                if (v >= 0) panel.sel[s] = box.intersects(Rect(LX + (float)c * CW + 3.0f, NY + (float)(panel.rollLow + 24 - v) * RH, CW - 9.0f, RH - 1.0f));
+            }
+            repaint();
+            return;
+        }
+        if (mode == 5) { stretch(e.position.x); return; }
+        if (mode == 6) {
+            const int n = row(juce::jlimit(NY + 1.0f, NY + 25 * RH - 1.0f, e.position.y));
+            int d = n - downN;
+            for (int s = 0; s < NSTEP; s++) if (panel.sel[s] && was[s] >= 0) d = juce::jlimit(-was[s], 127 - was[s], d);
+            if (d) moved = true;
+            for (int s = 0; s < NSTEP; s++) if (panel.sel[s] && was[s] >= 0 && panel.proc.stepMirror[s].load() != was[s] + d) panel.proc.setStep(s, was[s] + d);
+            if (moved) panel.say("MOVED  " + juce::String(d > 0 ? "+" : "") + juce::String(d));
+            return;
+        }
         const int c = col(e.position.x), n = row(e.position.y);
         if (c < 0 || n < 0) return;
         const int s = panel.page * 16 + c;
@@ -852,7 +905,14 @@ public:
     }
     void mouseUp(const juce::MouseEvent &) override
     {
-        if (mode == 3) { panel.proc.setStep(downAt, ST_REST); panel.say("STEP " + juce::String(downAt + 1) + "  REST"); }
+        if (mode == 4) {
+            if (box.getWidth() < 4.0f && box.getHeight() < 4.0f) panel.mark(panel.selCount() == 0);
+            box = {};
+            saySel();
+            repaint();
+        }
+        if (mode == 6 && !moved) panel.mark(false);
+        if (mode == 3) { panel.proc.setStep(downAt, ST_REST); panel.proc.setStepLen(downAt, 0); panel.say("STEP " + juce::String(downAt + 1) + "  REST"); }
         mode = 0;
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override               /* (a lane's bar: velocity back to 100, a lock off) */
@@ -868,12 +928,62 @@ public:
         const int n = swtd::wheelSteps(this, w);
         if (n && e.position.y < FY) panel.rollLow = juce::jlimit(0, 103, panel.rollLow + n);
     }
+    void mouseMove(const juce::MouseEvent &e) override { setMouseCursor(edgeAt(e.position) >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor); }
+    void mouseExit(const juce::MouseEvent &) override { setMouseCursor(juce::MouseCursor::NormalCursor); }
     swtd::Found tip() const { swtd::Found f; f.label = "STEPS"; return f; }
 
 private:
     Panel &panel;
     juce::uint32 shown = 0;
-    int mode = 0, downAt = 0, downN = 0, fitted = -1;
+    int mode = 0, downAt = 0, downN = 0, fitted = -1;                       /* (mode 1 draw, 2 the lane, 3 a click on a note, 4 the frame, 5 a length, 6 marked ones moved) */
+    bool moved = false;
+    juce::Point<float> boxAt;
+    Rect box;
+    int was[NSTEP] = {};
+    double wasLen[NSTEP] = {};
+    void keep() { for (int s = 0; s < NSTEP; s++) { was[s] = panel.proc.stepMirror[s].load(); wasLen[s] = was[s] >= 0 ? panel.noteLen(s) : 0.0; } }
+    void saySel() { const int n = panel.selCount(); panel.say(n ? juce::String(n) + (n == 1 ? " NOTE MARKED" : " NOTES MARKED") : juce::String("NOTHING MARKED")); }
+    /* where a note ends that sounds last in column c */
+    float endX(int c, int s, bool holds) const
+    {
+        const int ln = panel.proc.lenMirror[s].load();
+        const float f = ln > 0 ? (float)ln * 0.01f : holds ? 1.0f : 0.05f + 0.95f * (float)panel.proc.value(P_GATELEN) * 0.001f;
+        return LX + (float)c * CW + (ln >= LEN_OVER ? CW + 9.0f : 3.0f + f * (CW - 6.0f));
+    }
+    int source(int s) const { while (s > 0 && panel.proc.stepMirror[s].load() == ST_TIE) s--; return panel.proc.stepMirror[s].load() >= 0 ? s : -1; }
+    /* the note (its first step) under the mouse, -1 none */
+    int noteAt(juce::Point<float> p) const
+    {
+        const int c = col(p.x), n = row(p.y);
+        if (c < 0 || n < 0) return -1;
+        const int src = source(panel.page * 16 + c);
+        return src >= 0 && panel.proc.stepMirror[src].load() == n ? src : -1;
+    }
+    /* the note whose end is there (its first step), -1 none */
+    int edgeAt(juce::Point<float> p) const
+    {
+        const int n = row(p.y), at = col(p.x);
+        if (n < 0 || at < 0) return -1;
+        for (int c = at; c >= juce::jmax(0, at - 1); c--) {
+            const int s = panel.page * 16 + c, src = source(s), len = juce::jmax(1, panel.proc.value(P_SEQLEN));
+            if (src < 0 || panel.proc.stepMirror[src].load() != n) continue;
+            if (s + 1 < NSTEP && panel.proc.stepMirror[s + 1].load() == ST_TIE) continue;
+            const int nx = (s + 1) % len;
+            const float x = juce::jmax(LX + (float)c * CW + 12.0f, endX(c, s, panel.proc.slewMirror[nx].load() && panel.proc.stepMirror[nx].load() >= 0));
+            const float in = juce::jmin(13.0f, (x - LX - (float)c * CW) * 0.5f);
+            if (p.x >= x - in && p.x <= x + 5.0f) return src;
+        }
+        return -1;
+    }
+    void stretch(float mx)
+    {
+        const double x = (mx - LX) / CW + panel.page * 16, want = juce::jmax(0.1, x - downAt), d = want - wasLen[downAt];
+        for (int s = 0; s < NSTEP; s++)
+            if (was[s] >= 0 && (s == downAt || panel.sel[s])) panel.setNoteLen(s, wasLen[s] + d);
+        const double l = panel.noteLen(downAt);
+        const bool over = l > panel.noteRoom(downAt) + 0.01;
+        panel.say(over ? juce::String(panel.proc.value(P_GLON) ? "INTO THE NEXT: GLIDES" : "INTO THE NEXT (GLIDE IS OFF)") : "LENGTH " + juce::String(l, 2) + " STEPS");
+    }
     static Rect tieBox(int c) { return Rect(LX + (float)c * CW + 3.0f, FY, 33.0f, FH); }
     static Rect slewBox(int c) { return Rect(LX + (float)c * CW + 38.0f, FY, 36.0f, FH); }
     static int col(float x) { const int c = (int)std::floor((x - LX) / CW); return c < 0 || c > 15 ? -1 : c; }
@@ -891,8 +1001,11 @@ private:
         if (c < 0) return;
         const int s = panel.page * 16 + c;
         const float t = juce::jlimit(0.0f, 1.0f, 1.0f - (p.y - VY) / VH);
-        if (panel.lane == 0) panel.proc.setStepVel(s, juce::jmax(1, juce::roundToInt(t * 127.0f)));
-        else panel.proc.setStepLock(panel.lane - 1, s, juce::roundToInt(t * 1000.0f));
+        for (int i = 0; i < NSTEP; i++) {                                    /* (a marked one: all of them) */
+            if (i != s && !(panel.sel[s] && panel.sel[i])) continue;
+            if (panel.lane == 0) panel.proc.setStepVel(i, juce::jmax(1, juce::roundToInt(t * 127.0f)));
+            else panel.proc.setStepLock(panel.lane - 1, i, juce::roundToInt(t * 1000.0f));
+        }
     }
     void menu(int s)
     {
@@ -902,6 +1015,19 @@ private:
         m.addItem(2, "Tie (the note before rings on)");
         m.addItem(3, "Slew (slide in from the note before)", true, panel.proc.slewMirror[s].load() != 0);
         m.addItem(4, "Clear this step's locks");
+        m.addSeparator();
+        m.addItem(10, "Mark all notes");
+        const int nsel = panel.selCount();
+        const juce::String who = nsel ? (nsel == 1 ? juce::String("The marked note") : "The " + juce::String(nsel) + " marked notes") : juce::String("This note");
+        const bool can = nsel > 0 || source(s) >= 0;
+        juce::PopupMenu l;
+        l.addItem(20, "Into the next note (GLIDE slides)");
+        l.addItem(21, "Up to the next note");
+        l.addItem(22, "One step");
+        l.addItem(23, "Half a step");
+        l.addItem(24, "As GATE LENGTH says");
+        m.addSubMenu(who + ": length", l, can);
+        m.addItem(11, who + ": delete", can);
         m.addSeparator();
         m.addItem(5, "The sequence ends here (" + juce::String(s + 1) + " steps)");
         juce::Component::SafePointer<Steps> self(this);
@@ -914,6 +1040,18 @@ private:
             else if (r == 3) P.setStepSlew(s, !P.slewMirror[s].load());
             else if (r == 4) for (int k = 0; k < NLOCK; k++) P.setStepLock(k, s, LOCK_OFF);
             else if (r == 5) P.setValue(P_SEQLEN, s + 1);
+            else if (r == 10) { self->panel.mark(true); self->saySel(); }
+            else if (r == 11 || r >= 20) {
+                const bool many = self->panel.selCount() > 0;
+                for (int i = 0; i < NSTEP; i++) {
+                    if (P.stepMirror[i].load() < 0 || !(many ? self->panel.sel[i] : i == self->source(s))) continue;
+                    const int room = self->panel.noteRoom(i);
+                    if (r == 11) { self->panel.setNoteLen(i, 0.5); P.setStep(i, ST_REST); P.setStepLen(i, 0); }
+                    else if (r == 24) { self->panel.setNoteLen(i, 0.5); P.setStepLen(i, 0); }
+                    else self->panel.setNoteLen(i, r == 20 ? room + 0.1 : r == 21 ? (double)room : r == 22 ? 1.0 : 0.5);
+                }
+                if (r == 11) self->panel.mark(false);
+            }
         });
     }
 };
@@ -945,6 +1083,53 @@ const SKnob SOUND_KNOBS[] = {
     {P_GATELEN, 822, 3, "GATE"}, {P_TEMPO, 900, 3, "BPM"}, {P_MTUNE, 1168, 3, "TUNE"}, {P_MVOL, 1314, 3, "VOLUME"}};
 constexpr float SX = 78, SY = 104, LOWY = 806;                             /* (SEQ: the steps' corner, the lower row) */
 } // namespace
+
+/* ------------------------------------------------- the roll: what is marked, how long notes are --- */
+int Panel::selCount() const { int n = 0; for (int s = 0; s < NSTEP; s++) n += sel[s] && proc.stepMirror[s].load() >= 0; return n; }
+void Panel::mark(bool on) { for (int s = 0; s < NSTEP; s++) sel[s] = on && s < proc.value(P_SEQLEN) && proc.stepMirror[s].load() >= 0; }
+int Panel::noteRoom(int s) const
+{
+    const int len = juce::jmax(proc.value(P_SEQLEN), s + 1);
+    int n = 1;
+    while (s + n < len && proc.stepMirror[s + n].load() < 0) n++;
+    return n;
+}
+double Panel::noteLen(int s) const
+{
+    int e = s;
+    while (e + 1 < NSTEP && proc.stepMirror[e + 1].load() == ST_TIE) e++;
+    const int ln = proc.lenMirror[e].load();
+    return (double)(e - s) + (ln > 0 ? ln * 0.01 : 0.05 + 0.95 * proc.value(P_GATELEN) * 0.001);
+}
+void Panel::setNoteLen(int s, double steps)
+{
+    const int room = noteRoom(s), len = juce::jmax(proc.value(P_SEQLEN), s + 1);
+    const bool nextIs = proc.stepMirror[(s + room) % len].load() >= 0 && room < len;
+    const bool over = nextIs && steps > room + 0.04;
+    const double l = juce::jlimit(0.1, (double)room, steps);
+    const int whole = juce::jmin(room - 1, (int)std::ceil(l - 0.025) - 1);   /* (the ties after it) */
+    auto put = [this](int i, int v, int ln) {
+        if (proc.stepMirror[i].load() != v) proc.setStep(i, v);
+        if (proc.lenMirror[i].load() != ln) proc.setStepLen(i, ln);
+    };
+    const int part = over ? LEN_OVER : juce::jlimit(5, 100, 5 * juce::roundToInt((l - juce::jmax(0, whole)) * 20.0));
+    for (int i = 0; i < room; i++) {
+        const int at = s + i, v = proc.stepMirror[at].load();
+        if (i <= whole) put(at, i ? ST_TIE : v, i == whole ? part : 0);
+        else if (v == ST_TIE) put(at, ST_REST, 0);
+    }
+}
+void Panel::legato()
+{
+    const bool many = selCount() > 0;
+    int n = 0, bound = 0;
+    auto each = [&](auto f) { for (int s = 0; s < proc.value(P_SEQLEN); s++) if (proc.stepMirror[s].load() >= 0 && (!many || sel[s])) f(s); };
+    each([&](int s) { n++; bound += noteLen(s) > noteRoom(s) + 0.01; });
+    if (n == 0) { say("NO NOTES"); return; }
+    const bool off = bound >= juce::jmax(1, n - 1);                           /* (the last one may have none after it) */
+    each([&](int s) { if (off) { setNoteLen(s, 0.5); proc.setStepLen(s, 0); } else setNoteLen(s, noteRoom(s) + 0.1); });
+    say(off ? "LENGTHS: AS GATE" : proc.value(P_GLON) ? "LEGATO: GLIDES" : "LEGATO (GLIDE IS OFF)");
+}
 
 /* ============================================================================ the panel === */
 template <class T, class... A> T *Panel::add(A &&...a)
@@ -1149,7 +1334,7 @@ void Panel::buildPanel()
         proc.seqLock = !proc.seqLock.load();
         say(proc.seqLock.load() ? "LOCK SEQ  ON" : "LOCK SEQ  OFF");
         shift = false;
-    }, [this] { const bool on = proc.seqOn.load(); return !on ? 0.0f : proc.seqLock.load() && proc.beat.load() > 0.5f ? 0.25f : 1.0f; })->tipped("SEQUENCER PLAY");
+    }, [this] { const bool on = proc.seqOn.load(); return !on ? (proc.seqWait.load() ? 0.3f : 0.0f) : proc.seqLock.load() && proc.beat.load() > 0.5f ? 0.25f : 1.0f; })->tipped("SEQUENCER PLAY");
     auto *hold = key("HOLD", 868, 478);
     hold->does([this, cmd] {
         if (proc.recOn.load()) { cmd(shift ? Engine::B_SLEW : Engine::B_TIE); shift = false; return; }
@@ -1259,11 +1444,13 @@ void Panel::buildSeq()
     static const char *ln[5] = {"VELOCITY", "CUTOFF", "RES", "DECAY", "SLIDER"};
     for (int i = 0; i < 5; i++) key(ln[i], 118.0f + 86.0f * (float)i, y - 34, 78, 27)->does([this, i] { lane = i; }, [this, i] { return lane == i ? 1.0f : 0.0f; })->tipped(i ? "LOCK LANE" : "VELOCITY LANE");
     key("REC", 108, y + 8, 58, 34, Key::REC)->does([cmd] { cmd(Engine::B_REC); }, [this] { return proc.recOn.load() ? 1.0f : 0.0f; })->tipped("SEQUENCER RECORD");
-    key("PLAY", 180, y + 8, 58, 34, Key::PLAY)->does([cmd] { cmd(Engine::B_PLAY); }, [this] { return proc.seqOn.load() ? 1.0f : 0.0f; })->tipped("SEQUENCER PLAY");
+    key("PLAY", 180, y + 8, 58, 34, Key::PLAY)->does([cmd] { cmd(Engine::B_PLAY); }, [this] { return proc.seqOn.load() ? 1.0f : proc.seqWait.load() ? 0.3f : 0.0f; })->tipped("SEQUENCER PLAY");
     key("TIE", 252, y + 8, 58, 34)->does([cmd] { cmd(Engine::B_TIE); });
     key("REST", 324, y + 8, 58, 34)->does([cmd] { cmd(Engine::B_REST); });
     key("LOCK SEQ", 412, y + 8, 88, 34)->does([this] { proc.seqLock = !proc.seqLock.load(); }, [this] { return proc.seqLock.load() ? 1.0f : 0.0f; });
-    struct { int p; float x; } kn[3] = {{P_SEQLEN, 590}, {P_GATELEN, 670}, {P_TEMPO, 750}};
+    key("MARK", 530, y - 34, 52, 27)->does([this] { mark(selCount() == 0); const int n = selCount(); say(n ? juce::String(n) + " NOTES MARKED" : juce::String("NOTHING MARKED")); }, [this] { return selCount() > 0 ? 1.0f : 0.0f; })->tipped("MARK ALL");
+    key("LEGATO", 511, y + 8, 78, 34)->does([this] { legato(); });
+    struct { int p; float x; } kn[3] = {{P_SEQLEN, 604}, {P_GATELEN, 677}, {P_TEMPO, 750}};
     for (auto &k : kn) add<Knob>(*this, proc.param(k.p), k.p, 40.0f, true, next())->setBounds(Knob::boundsAt(k.x, y - 25, 40).toNearestInt());
     add<Choice>(*this, P_DIV)->setBounds(Choice::boundsAt(870, y - 34, 128).toNearestInt());
     add<Choice>(*this, P_SEQSTART)->setBounds(Choice::boundsAt(870, y + 8, 128).toNearestInt());
@@ -1312,21 +1499,62 @@ void Panel::paintBackground(juce::Graphics &g, int v)
         g.setColour(Colours::white.withAlpha(0.10f));
         g.fillRect(Rect(c.getX(), body.getBottom(), c.getWidth(), 1.0f));
     }
+    std::vector<Rect> printed;
+    printedAt = &printed;
     if (v == V_PANEL) paintPanel(g);
     else if (v == V_SOUND) paintSound(g);
     else paintSeq(g);
+    printedAt = nullptr;
 
     /* used, not broken: dust between the parts, two scratches, a palm's trace - never on a part or a print */
     std::vector<Rect> keep;
     for (auto &c : groups) if (c.second < 0 || c.second == v) keep.push_back(c.first->getBounds().toFloat());
     auto clear = [&keep](Rect r) { for (auto &k : keep) if (k.intersects(r)) return false; return true; };
     Random rn(0x2d17 + v);
+    Point<float> hairAt;
+    /* (the lacquer alone there, no print and no line: nothing in the picture so far stands out) */
+    const auto bare = [&](Rect r) { for (auto &t : printed) if (t.intersects(r)) return false; return true; };
     for (int i = 0; i < 520; i++) {
         const Point<float> q(body.getX() + rn.nextFloat() * body.getWidth(), body.getY() + rn.nextFloat() * body.getHeight());
         const float s = 0.5f + rn.nextFloat() * (rn.nextFloat() < 0.08f ? 1.6f : 0.8f), a = 0.05f + 0.10f * rn.nextFloat();
         if (!clear(Rect(4, 4).withCentre(q))) continue;
         g.setColour(Colour(0xffc4c6c6).withAlpha(a));
         g.fillEllipse(q.x, q.y, s, s);
+    }
+    /* some of it one can see: a few grains, no two alike, each with its speck of shadow (the lamp stands to the left) */
+    for (int i = 0, n = 0; i < 400 && n < 46; i++) {
+        const Point<float> q(body.getX() + 6 + rn.nextFloat() * (body.getWidth() - 12), body.getY() + 6 + rn.nextFloat() * (body.getHeight() - 12));
+        const float s = 0.9f + 1.2f * rn.nextFloat() * rn.nextFloat(), a = 0.22f + 0.30f * rn.nextFloat(), turn = rn.nextFloat() * 6.28f, thin = 0.5f + 0.5f * rn.nextFloat();
+        if (!clear(Rect(7, 7).withCentre(q)) || !bare(Rect(7, 7).withCentre(q))) continue;
+        n++;
+        Path p;
+        for (int c = 0; c < 6; c++) {
+            const float t = turn + (float)c * 1.047f, rr = s * (0.55f + 0.45f * rn.nextFloat());
+            const Point<float> z(q.x + std::cos(t) * rr, q.y + std::sin(t) * rr * thin);
+            if (c == 0) p.startNewSubPath(z); else p.lineTo(z);
+        }
+        p.closeSubPath();
+        g.setColour(Colours::black.withAlpha(0.45f));
+        g.fillPath(p, AffineTransform::translation(0.7f, 0.6f));
+        g.setColour(Colour(0xffcfd0cc).withAlpha(a));
+        g.fillPath(p);
+    }
+    /* and two hairs of dust, curled, lying where nothing is */
+    for (int i = 0, n = 0; i < 4000 && n < 2; i++) {
+        const Point<float> q(body.getX() + 30 + rn.nextFloat() * (body.getWidth() - 60), body.getY() + 20 + rn.nextFloat() * (body.getHeight() - 40));
+        const float len = n ? 13.0f : 21.0f, t = rn.nextFloat() * 6.28f, bow = (rn.nextFloat() < 0.5f ? -1.0f : 1.0f) * len * 0.55f;
+        const Point<float> d(std::cos(t), std::sin(t)), o(-d.y, d.x), e = q + d * len;
+        const bool far = n == 0 || q.getDistanceFrom(hairAt) > 420.0f;
+        if (!far || !clear(Rect(q, e).expanded(16.0f)) || !bare(Rect(q, e).expanded(13.0f))) continue;
+        n++;
+        hairAt = q;
+        Path p;
+        p.startNewSubPath(q);
+        p.cubicTo(q + d * (len * 0.3f) + o * bow, q + d * (len * 0.75f) - o * (bow * 0.6f), e);
+        g.setColour(Colours::black.withAlpha(0.5f));
+        g.strokePath(p, PathStrokeType(0.8f, PathStrokeType::curved, PathStrokeType::rounded), AffineTransform::translation(0.9f, 1.0f));
+        g.setColour(Colour(0xffc9cac6).withAlpha(0.42f));
+        g.strokePath(p, PathStrokeType(0.7f, PathStrokeType::curved, PathStrokeType::rounded));
     }
     for (int i = 0, n = 0; i < 300 && n < 7; i++) {
         const Point<float> q(body.getX() + 20 + rn.nextFloat() * (body.getWidth() - 40), body.getY() + 20 + rn.nextFloat() * (body.getHeight() - 40));
@@ -1482,8 +1710,8 @@ void Panel::paintSound(juce::Graphics &g)
 void Panel::paintSeq(juce::Graphics &g)
 {
     frame(g, {44, 78, 1312, 672}, "SEQUENCE");
-    print(g, "LENGTH", 590, LOWY + 24, 14, 76, 1.0f, true);
-    print(g, "GATE", 670, LOWY + 24, 14, 70, 1.0f, true);
+    print(g, "LENGTH", 604, LOWY + 24, 14, 76, 1.0f, true);
+    print(g, "GATE", 677, LOWY + 24, 14, 70, 1.0f, true);
     print(g, "BPM", 750, LOWY + 24, 14, 70, 1.0f, true);
     print(g, "DIVIDE", 870, LOWY - 43, 12.5f, 90, 0.8f);
     print(g, "SEQ START", 870, LOWY + 47, 12.5f, 90, 0.8f);

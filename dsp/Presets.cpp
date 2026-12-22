@@ -37,12 +37,13 @@ std::vector<Program> build()
 {
     std::vector<Program> v;
     v.push_back(make("Init Patch", {}));
-    /* SIGNATURE 1, the bass: a saw and a pulse a hair apart, the triangle sub under both. The filter opens with every hit
+    /* SIGNATURE 1, the bass: a saw and a pulse, the triangle sub an octave under them carries the weight - it stands still
+       while the two above it move. The filter opens with every hit
        and settles low; velocity decides how far. Distortion mixed in thinly, so the lows stay whole. The SLIDER opens the
        filter and brings the drive up with it - the move this synth is made for */
     v.push_back(make("SIG Kellerboden", {
-        {P_O1FREQ, -12}, {P_O1SHAPE, 500}, {P_O2FREQ, -12}, {P_O2FINE, 60}, {P_O2SHAPE, 1000}, {P_O2PW, 420}, {P_SLOP, 260},
-        {P_MIX1, 800}, {P_MIX2, 620}, {P_SUB, 420},
+        {P_O1FREQ, 0}, {P_O1SHAPE, 500}, {P_O2FREQ, 0}, {P_O2FINE, 45}, {P_O2SHAPE, 1000}, {P_O2PW, 420}, {P_SLOP, 160},
+        {P_MIX1, 760}, {P_MIX2, 520}, {P_SUB, 900},
         {P_CUT, 430}, {P_RES, 300}, {P_LPAMT, 340}, {P_LPVEL, 1}, {P_LPKEY, KA_HALF},
         {P_FA, 0}, {P_FD, 330}, {P_FS, 180}, {P_FR, 120}, {P_AA, 0}, {P_AD, 520}, {P_AS, 800}, {P_AR, 60},
         {P_GLON, 1}, {P_GLIDE, 330}, {P_GLMODE, GM_FXTMA},
@@ -64,7 +65,7 @@ std::vector<Program> build()
     /* SIGNATURE 3, the sequence: sixteen steps that slide into each other, a cutoff locked on the accents, one step
        pushing the slider by itself. OSC 2 at audio rate on the filter roughens the edge. Press PLAY; a key transposes it */
     v.push_back(make("SIG Nachtschicht", {
-        {P_O1SHAPE, 500}, {P_O2FREQ, 12}, {P_O2SHAPE, 0}, {P_O2FINE, 0}, {P_MIX1, 780}, {P_MIX2, 0}, {P_SUB, 380}, {P_SLOP, 160},
+        {P_O1SHAPE, 500}, {P_O2FREQ, 12}, {P_O2SHAPE, 0}, {P_O2FINE, 0}, {P_MIX1, 780}, {P_MIX2, 0}, {P_SUB, 560}, {P_SLOP, 120},
         {P_CUT, 380}, {P_RES, 680}, {P_LPAMT, 260}, {P_LPVEL, 1}, {P_LPKEY, KA_HALF},
         {P_PMOSC2, 120}, {P_M_O1, 0}, {P_M_LP, 1},
         {P_FA, 0}, {P_FD, 210}, {P_FS, 0}, {P_FR, 100}, {P_AA, 0}, {P_AD, 480}, {P_AS, 700}, {P_AR, 40},

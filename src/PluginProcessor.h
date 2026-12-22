@@ -52,12 +52,13 @@ public:
     int value(int p) const;
     void setValue(int p, int v);
 
-    enum Cmd { C_PANIC, C_BUTTON, C_STEP, C_STEPVEL, C_SLEW, C_LOCK };
+    enum Cmd { C_PANIC, C_BUTTON, C_STEP, C_STEPVEL, C_SLEW, C_LEN, C_LOCK };
     /* the sequence as the panel and the saved program see it (the engine's copy is the one that plays) */
-    std::atomic<int> stepMirror[ar5::NSTEP] = {}, velMirror[ar5::NSTEP] = {}, slewMirror[ar5::NSTEP] = {}, lockMirror[ar5::NLOCK][ar5::NSTEP] = {};
+    std::atomic<int> stepMirror[ar5::NSTEP] = {}, velMirror[ar5::NSTEP] = {}, slewMirror[ar5::NSTEP] = {}, lenMirror[ar5::NSTEP] = {}, lockMirror[ar5::NLOCK][ar5::NSTEP] = {};
     void setStep(int i, int v) { if (i >= 0 && i < ar5::NSTEP) { stepMirror[i].store(v); command(C_STEP, i * 256 + v + 128); } }
     void setStepVel(int i, int v) { if (i >= 0 && i < ar5::NSTEP) { v = juce::jlimit(1, 127, v); velMirror[i].store(v); command(C_STEPVEL, i * 256 + v); } }
     void setStepSlew(int i, int v) { if (i >= 0 && i < ar5::NSTEP) { slewMirror[i].store(v ? 1 : 0); command(C_SLEW, i * 256 + (v ? 1 : 0)); } }
+    void setStepLen(int i, int v) { if (i >= 0 && i < ar5::NSTEP) { v = v <= 0 ? 0 : v > 100 ? ar5::LEN_OVER : juce::jmax(5, v); lenMirror[i].store(v); command(C_LEN, i * 256 + v); } }
     void setStepLock(int k, int i, int v) { if (i >= 0 && i < ar5::NSTEP && k >= 0 && k < ar5::NLOCK) { v = juce::jlimit(-1, 1000, v); lockMirror[k][i].store(v); command(C_LOCK, (k * 64 + i) * 2048 + v + 1); } }
     std::atomic<bool> recOn{false}, seqLock{false};   /* (seqLock, LOCK SEQ: another program keeps this sequence) */
     std::atomic<int> stepNow{-1};
@@ -65,7 +66,7 @@ public:
 
     /* what the engine shows (the panel's lights) */
     std::atomic<float> envLed{0.0f}, lfoLed{0.0f}, beat{0.0f}, meter{0.0f};
-    std::atomic<bool> gateLed{false}, seqOn{false}, hostRuns{false};
+    std::atomic<bool> gateLed{false}, seqOn{false}, seqWait{false}, hostRuns{false};
     std::atomic<int> noteNow{-1};
     std::atomic<float> bpmNow{120.0f};
     juce::MidiKeyboardState keyboardState;

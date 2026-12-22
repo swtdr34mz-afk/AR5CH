@@ -165,6 +165,60 @@ static int standardTest()
         for (auto *x : q->getParameters()) x->removeListener(&count);
         ed.reset();
     }
+    {   /* the roll, by hand: Ctrl marks (all, a frame, one), a note's end pulls every marked one longer, LEGATO, moving; the length is kept */
+        auto q = make();
+        q->uiView = 2;
+        q->setCurrentProgram(0);
+        run(*q, 2);
+        for (int i = 0; i < NSTEP; i++) { q->setStep(i, i < 8 ? 50 + (i % 4) : ST_REST); q->setStepLen(i, 0); }
+        q->setValue(P_SEQLEN, 16);
+        q->setValue(P_GATELEN, 500);
+        run(*q, 2);
+        std::unique_ptr<juce::AudioProcessorEditor> ed(q->createEditor());
+        auto &pn = dynamic_cast<Ar5chEditor *>(ed.get())->getPanel();
+        std::vector<juce::Component *> all;
+        collect(*ed, all);
+        juce::Component *roll = nullptr;
+        for (auto *c : all) if (juce::String(typeid(*c).name()).contains("Steps")) roll = c;
+        for (auto *c : all) dynamic_cast<Ar5chPanel::Live *>(c)->poll();
+        const int L = juce::ModifierKeys::leftButtonModifier, C = L | juce::ModifierKeys::commandModifier;
+        auto drag = [&](juce::Point<float> a, juce::Point<float> b, int m) {
+            roll->mouseDown(mouse(*roll, a, a, m, false));
+            if (a != b) { roll->mouseDrag(mouse(*roll, (a + b) * 0.5f, a, m, true)); roll->mouseDrag(mouse(*roll, b, a, m, true)); }
+            roll->mouseUp(mouse(*roll, b, a, m, a != b));
+        };
+        auto at = [&](float step, int n) { return juce::Point<float>(62.0f + step * 76.0f, 24.0f + ((float)(pn.rollLow + 24 - n) + 0.5f) * 15.0f); };
+        drag(at(12.5f, 60), at(12.5f, 60), C);
+        ok(pn.selCount() == 8, "Ctrl on an empty spot marks all: " + juce::String(pn.selCount()));
+        drag(at(12.5f, 60), at(12.5f, 60), C);
+        ok(pn.selCount() == 0, "and again none");
+        drag(at(0.02f, 54), at(1.9f, 49), C);
+        ok(pn.selCount() == 2 && pn.sel[0] && pn.sel[1], "a frame marks what is in it: " + juce::String(pn.selCount()));
+        drag(at(3.2f, 53), at(3.2f, 53), C);
+        ok(pn.selCount() == 3 && pn.sel[3], "Ctrl on a note marks it, too");
+        pn.mark(true);
+        drag(at(0.51f, 50), at(0.90f, 50), L);
+        ok(q->lenMirror[0] >= 85 && q->lenMirror[0] <= 95 && q->lenMirror[5] == q->lenMirror[0] && q->lenMirror[7] == q->lenMirror[0], "a pulled end: every marked note, " + juce::String(q->lenMirror[0]) + " %");
+        drag(at(0.88f, 50), at(1.3f, 50), L);
+        bool into = true;
+        for (int i = 0; i < 7; i++) into &= q->lenMirror[i] == LEN_OVER && q->stepMirror[i] == 50 + i % 4;
+        ok(into, "pulled on: into the next note");
+        ok(q->stepMirror[8] == ST_TIE && q->stepMirror[9] == ST_REST, "the last one, into the rest: a tie");
+        drag(at(0.3f, 50), at(0.3f, 53), L);
+        ok(q->stepMirror[0] == 53 && q->stepMirror[7] == 56, "marked notes move together");
+        pn.legato();
+        ok(q->lenMirror[0] == 0 && q->stepMirror[8] == ST_REST, "LEGATO on bound notes: back to GATE LENGTH");
+        pn.legato();
+        ok(q->lenMirror[0] == LEN_OVER && q->lenMirror[6] == LEN_OVER && q->stepMirror[15] == ST_TIE, "LEGATO: each into the next");
+        q->setValue(P_GLON, 1);
+        run(*q, 3);
+        juce::MemoryBlock mb;
+        q->getStateInformation(mb);
+        auto z = make();
+        z->setStateInformation(mb.getData(), (int)mb.getSize());
+        run(*z, 3);
+        ok(z->lenMirror[0] == LEN_OVER && z->currentProgram().len[3] == LEN_OVER, "the lengths come back with the project");
+    }
     {   /* no part lies on another; every part inside the panel */
         auto q = make();
         for (int view = 0; view < 3; view++) {
@@ -214,6 +268,12 @@ int main(int argc, char **argv)
     std::vector<juce::Component *> all;
     collect(*ed, all);
     for (auto *c : all) for (int q = 0; q < 12; q++) dynamic_cast<Ar5chPanel::Live *>(c)->poll();
+    if (std::getenv("AR5CH_MARK")) {                                        /* (all marked, drawn into each other) */
+        auto &pn = dynamic_cast<Ar5chEditor *>(ed.get())->getPanel();
+        pn.mark(true);
+        pn.legato();
+        for (auto *c : all) dynamic_cast<Ar5chPanel::Live *>(c)->poll();
+    }
     auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
     juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile(out);
     f.deleteFile();
