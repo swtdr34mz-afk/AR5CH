@@ -1,6 +1,8 @@
 # CHANGES
 
 ## Unreleased
+
+## 1.1
 - Fix: turning CLOCK writes one clean automation move, from the press to the release. <!-- no-announce -->
 
 ## 1.0
