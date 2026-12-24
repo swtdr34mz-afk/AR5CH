@@ -9,6 +9,7 @@
 #include "PatchFolderIO.h"
 #include "WindowSize.h"
 #include "ui/Parts.h"
+#include "../common/SwtdPicture.h"
 
 using namespace rvui;
 using namespace ar5;
@@ -1760,7 +1761,7 @@ void Panel::paint(juce::Graphics &g)
     }
     if (sharp.remake(background[v], backgroundScale[v], full)) {
         backgroundScale[v] = full;
-        background[v] = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * full)), juce::jmax(1, (int)std::ceil(H * full)), true);
+        background[v] = swtd::picture(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * full)), juce::jmax(1, (int)std::ceil(H * full)), true);
         juce::Graphics bg(background[v]);
         bg.addTransform(juce::AffineTransform::scale(full));
         paintBackground(bg, v);

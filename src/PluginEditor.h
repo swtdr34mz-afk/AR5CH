@@ -11,6 +11,7 @@
 #include "ui/Render.h"
 #include "SectionZoom.h"
 #include "SwtdWelcome.h"
+#include "../common/SwtdPicture.h"
 
 namespace swtdkeep { struct Face { juce::Image img[3]; float scale[3] = {}; }; }   /* the views' pictures, shared by the windows of this plugin */
 
@@ -112,5 +113,6 @@ private:
     swtd::HelpButton help{"ar5ch"};
     std::unique_ptr<welcome::Card> welcomeCard;
     float scaleNow() const { return (float)getWidth() / (float)Ar5chPanel::W; }
+    swtd::SoftWindow softWindow{*this};          /* Windows: drawn in software (SwtdPicture.h) */
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Ar5chEditor)
 };
